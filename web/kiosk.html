@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SAATHI | कियोस्क सहायता</title>
+<style>
+:root{
+  --navy:#12355b;--navy-dark:#0d2946;--saffron:#e07a24;
+  --green:#237a4b;--bg:#f4f6f8;--surface:#fff;--border:#d9e0e7;
+  --text:#17212b;--muted:#667482;--soft:#eef4f8;
+}
+*{box-sizing:border-box}
+html,body{margin:0;min-height:100%;font-family:"Noto Sans Devanagari","Noto Sans","Segoe UI",Arial,sans-serif;background:var(--bg);color:var(--text)}
+body{font-size:18px}
+.app{min-height:100vh;display:flex}
+.sidebar{width:250px;background:var(--navy-dark);color:#fff;position:fixed;inset:0 auto 0 0;display:flex;flex-direction:column}
+.brand{height:82px;padding:0 20px;display:flex;align-items:center;border-bottom:1px solid rgba(255,255,255,.12)}
+.brand-mark{width:43px;height:43px;background:#fff;color:var(--navy);display:flex;align-items:center;justify-content:center;font-weight:800;font-size:17px;border-radius:3px;margin-right:12px}
+.brand-name{font-size:20px;font-weight:700;letter-spacing:.4px}.brand-subtitle{color:rgba(255,255,255,.68);font-size:11px;margin-top:3px}
+.nav-section{padding:25px 12px 8px}.nav-section-title{color:rgba(255,255,255,.43);font-size:11px;text-transform:uppercase;letter-spacing:1px;padding:0 11px 9px}
+.nav-item{height:48px;padding:0 12px;margin-bottom:3px;border-radius:3px;display:flex;align-items:center;color:rgba(255,255,255,.78);text-decoration:none;font-size:14px}
+.nav-item:hover{background:rgba(255,255,255,.07);color:#fff}.nav-item.active{background:rgba(255,255,255,.13);color:#fff;border-left:3px solid var(--saffron);padding-left:9px}
+.nav-icon{width:30px;font-size:16px}
+.sidebar-footer{margin-top:auto;padding:17px;border-top:1px solid rgba(255,255,255,.1);color:rgba(255,255,255,.65);font-size:12px}
+.main{margin-left:250px;width:calc(100% - 250px);min-height:100vh}
+.header{height:82px;background:#fff;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;padding:0 34px}
+.header h1{margin:0;font-size:22px;font-weight:700}.header p{margin:5px 0 0;color:var(--muted);font-size:14px}
+.header-right{display:flex;align-items:center;gap:9px;color:var(--muted);font-size:13px}.dot{width:9px;height:9px;border-radius:50%;background:var(--green)}
+.content{max-width:1500px;margin:auto;padding:28px 34px 45px}
+.top-grid{display:grid;grid-template-columns:1.2fr .8fr;gap:20px;margin-bottom:20px}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:6px}
+.card-head{padding:22px 24px 12px}.card-head h2{margin:0;font-size:21px}.card-head p{margin:8px 0 0;color:var(--muted);font-size:15px;line-height:1.65}
+.info-list{padding:0 24px 24px;display:grid;gap:12px}
+.info{display:flex;gap:13px;align-items:flex-start;padding:13px 15px;background:#f8fafc;border:1px solid #e5e9ee;border-radius:5px}
+.info-icon{width:31px;height:31px;border-radius:50%;background:var(--soft);color:var(--navy);display:flex;align-items:center;justify-content:center;font-weight:800;flex:none}
+.info strong{display:block;font-size:16px;margin-bottom:3px}.info span{color:var(--muted);font-size:14px;line-height:1.55}
+.notice{margin:0 24px 22px;padding:15px 16px;background:#fff8ef;border:1px solid #f1d3b4;border-radius:5px;color:#704017;font-size:14px;line-height:1.6}
+.start-panel{padding:24px;display:flex;flex-direction:column;justify-content:center;min-height:100%}
+.start-panel h2{margin:0 0 8px;font-size:23px}.start-panel p{color:var(--muted);line-height:1.7;margin:0 0 20px;font-size:16px}
+.label{font-size:14px;font-weight:700;margin-bottom:7px;display:block}
+.input{height:52px;border:1px solid #bfc8d2;border-radius:5px;padding:0 14px;font-size:18px;width:100%;margin-bottom:13px}
+.button{height:56px;border:0;border-radius:5px;font-size:19px;font-weight:750;cursor:pointer;width:100%}
+.primary{background:var(--navy);color:#fff}.primary:hover{background:#17436f}.secondary{background:#fff;color:var(--navy);border:1px solid #b9c5d1;margin-top:10px}
+.button:disabled{opacity:.5;cursor:not-allowed}
+.chat-wrap{display:none;grid-template-columns:minmax(0,1fr) 330px;gap:20px}
+.chat-card{display:flex;flex-direction:column;height:calc(100vh - 160px);min-height:600px}
+.chat-head{padding:17px 22px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center}
+.chat-title{font-size:19px;font-weight:750}.status{font-size:13px;color:var(--green);display:flex;align-items:center;gap:7px}.status i{width:8px;height:8px;border-radius:50%;background:var(--green)}
+.messages{flex:1;overflow-y:auto;padding:24px;background:#f8fafc}
+.msg{max-width:78%;margin-bottom:18px}.msg.agent{margin-right:auto}.msg.user{margin-left:auto}
+.msg-label{font-size:12px;font-weight:750;color:var(--muted);margin-bottom:5px}.msg.user .msg-label{text-align:right}
+.bubble{padding:15px 18px;border-radius:12px;font-size:19px;line-height:1.65;white-space:pre-wrap}
+.agent .bubble{background:#fff;border:1px solid var(--border)}.user .bubble{background:var(--navy);color:#fff}
+.composer{padding:15px;border-top:1px solid var(--border);background:#fff;display:flex;gap:10px}
+.composer input{flex:1;height:54px;border:1px solid #bfc8d2;border-radius:5px;padding:0 15px;font-size:18px}.composer button{width:130px;height:54px}
+.profile-card{height:calc(100vh - 160px);min-height:600px;overflow:hidden;display:flex;flex-direction:column}
+.profile-head{padding:18px 20px;border-bottom:1px solid var(--border)}.profile-head h3{margin:0;font-size:17px}.profile-head span{display:block;color:var(--muted);font-size:12px;margin-top:4px}
+.profile{overflow:auto;padding:15px}.profile-item{padding:11px 12px;border-bottom:1px solid #edf0f3}.profile-label{font-size:11px;color:var(--muted);font-weight:700;margin-bottom:3px}.profile-value{font-size:15px;line-height:1.45}
+.complete{padding:16px;margin:16px;background:#eef8f1;border:1px solid #cce5d5;border-radius:5px;color:#205b37;display:none;font-size:15px;line-height:1.6}
+.back{font-size:13px;color:var(--navy);text-decoration:none}
+@media(max-width:1050px){.top-grid{grid-template-columns:1fr}.chat-wrap{grid-template-columns:1fr}.profile-card{height:auto;min-height:250px}.chat-card{height:650px}}
+@media(max-width:760px){.sidebar{width:66px}.brand{padding:0;justify-content:center}.brand-mark{margin:0}.brand-text,.nav-section-title,.nav-label,.sidebar-footer{display:none}.nav-item{justify-content:center;padding:0}.nav-icon{width:auto}.main{margin-left:66px;width:calc(100% - 66px)}.header{padding:0 17px}.header h1{font-size:18px}.header p{display:none}.header-right{display:none}.content{padding:17px}.bubble{font-size:17px}.msg{max-width:90%}.chat-card{min-height:580px;height:calc(100vh - 120px)}.profile-card{display:none}}
+</style>
+</head>
+<body>
+<div class="app">
+<aside class="sidebar">
+  <div class="brand">
+    <div class="brand-mark">S</div>
+    <div class="brand-text"><div class="brand-name">SAATHI</div><div class="brand-subtitle">LIVELIHOOD ASSISTANCE</div></div>
+  </div>
+  <div class="nav-section">
+    <div class="nav-section-title">मुख्य मेनू</div>
+    <a class="nav-item" href="/"><span class="nav-icon">☎</span><span class="nav-label">कॉल ऑपरेशन</span></a>
+    <a class="nav-item active" href="/kiosk"><span class="nav-icon">▣</span><span class="nav-label">कियोस्क सहायता</span></a>
+    <a class="nav-item" href="/"><span class="nav-icon">♙</span><span class="nav-label">लाभार्थी</span></a>
+    <a class="nav-item" href="/"><span class="nav-icon">▤</span><span class="nav-label">इतिहास</span></a>
+  </div>
+  <div class="sidebar-footer">PM-AJAY<br>लाभार्थी सहायता केंद्र</div>
+</aside>
+
+<main class="main">
+<header class="header">
+  <div>
+    <h1>लाभार्थी सहायता कियोस्क</h1>
+    <p>PM-AJAY के अंतर्गत कौशल और आजीविका मार्गदर्शन</p>
+  </div>
+  <div class="header-right"><span class="dot"></span>सिस्टम उपलब्ध</div>
+</header>
+
+<section class="content">
+
+  <div id="introView">
+    <div class="top-grid">
+      <div class="card">
+        <div class="card-head">
+          <h2>PM-AJAY योजना के बारे में</h2>
+          <p>
+            यह सहायता आपको आपकी शिक्षा, कौशल, रुचि और वर्तमान काम के आधार पर
+            उपयुक्त प्रशिक्षण या आजीविका के अवसर समझने में मदद करेगी।
+          </p>
+        </div>
+        <div class="notice">
+          <strong>महत्वपूर्ण:</strong> यह कियोस्क आपकी जानकारी समझकर उपयुक्त
+          विकल्प सुझाता है। किसी योजना, प्रशिक्षण, नौकरी या लाभ की अंतिम
+          पात्रता और उपलब्धता संबंधित विभाग या प्रशिक्षण संस्था तय करती है।
+        </div>
+        <div class="info-list">
+          <div class="info"><div class="info-icon">1</div><div><strong>आपसे कुछ आसान सवाल पूछे जाएंगे</strong><span>नाम, उम्र, स्थान, शिक्षा, वर्तमान काम, कौशल और आपकी रुचि के बारे में।</span></div></div>
+          <div class="info"><div class="info-icon">2</div><div><strong>आपकी जानकारी के आधार पर सुझाव मिलेगा</strong><span>सिस्टम आपके कौशल और रुचि के अनुसार उपलब्ध कौशल/रोजगार मार्गों में से उपयुक्त विकल्प ढूंढेगा।</span></div></div>
+          <div class="info"><div class="info-icon">3</div><div><strong>अगला कदम समझाया जाएगा</strong><span>बातचीत के अंत में आपको सुझाए गए प्रशिक्षण या आजीविका विकल्प और आगे की प्रक्रिया सरल भाषा में बताई जाएगी।</span></div></div>
+        </div>
+      </div>
+
+      <div class="card start-panel">
+        <h2>बातचीत शुरू करें</h2>
+        <p>
+          शुरू करने से पहले नीचे अपना लाभार्थी क्रमांक भरें, यदि आपके पास है।
+          यदि क्रमांक नहीं है तो इसे खाली छोड़ सकते हैं।
+        </p>
+        <label class="label" for="beneficiaryId">लाभार्थी क्रमांक (वैकल्पिक)</label>
+        <input class="input" id="beneficiaryId" placeholder="उदाहरण: BEN001">
+        <button class="button primary" id="startBtn">▶ बातचीत शुरू करें</button>
+        <a class="back" href="/" style="margin-top:15px">← कॉल ऑपरेशन पर वापस जाएं</a>
+      </div>
+    </div>
+  </div>
+
+  <div id="chatView" class="chat-wrap">
+    <div class="card chat-card">
+      <div class="chat-head">
+        <div><div class="chat-title">Saathi से बातचीत</div><div style="font-size:12px;color:var(--muted);margin-top:3px">कृपया एक समय में एक उत्तर दें</div></div>
+        <div class="status"><i></i><span id="chatStatus">सक्रिय</span></div>
+      </div>
+      <div class="messages" id="messages"></div>
+      <div class="complete" id="completeBox">
+        आपकी बातचीत की जानकारी सुरक्षित रूप से दर्ज की गई है। कृपया स्क्रीन पर दिए गए अगले कदम देखें।
+      </div>
+      <div class="composer">
+        <input id="messageInput" placeholder="अपना उत्तर यहां लिखें..." autocomplete="off">
+        <button class="button primary" id="sendBtn">भेजें</button>
+      </div>
+    </div>
+
+    <div class="card profile-card">
+      <div class="profile-head"><h3>लाभार्थी प्रोफ़ाइल</h3><span>बातचीत के दौरान जानकारी अपडेट होगी</span></div>
+      <div class="profile" id="profile"></div>
+    </div>
+  </div>
+
+</section>
+</main>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+let sessionId = null;
+let busy = false;
+let sessionEnded = false;
+
+const labels = {
+  name:"नाम", age:"उम्र", gender:"लिंग", village_district:"गांव / जिला",
+  language_used:"भाषा", education:"शिक्षा", family_occupation:"पारिवारिक व्यवसाय",
+  current_livelihood:"वर्तमान आजीविका", skills:"कौशल", interests:"रुचि",
+  mobility_constraint:"आवागमन संबंधी स्थिति", employment_preference:"रोजगार की पसंद",
+  recommended_trades:"सुझाए गए कार्य क्षेत्र", recommended_nsqf_courses:"सुझाए गए प्रशिक्षण",
+  skill_gaps:"कौशल में सुधार", recommendation_summary:"सुझाव का सारांश"
+};
+const jsonFields = new Set(["skills","interests","recommended_trades","recommended_nsqf_courses","skill_gaps"]);
+
+function addMessage(role, text){
+  if(!text) return;
+  const wrap=document.createElement("div");
+  wrap.className="msg "+(role==="agent"?"agent":"user");
+  const label=document.createElement("div");
+  label.className="msg-label";
+  label.textContent=role==="agent"?"Saathi — सहायता":"आप";
+  const bubble=document.createElement("div");
+  bubble.className="bubble";
+  bubble.textContent=text;
+  wrap.appendChild(label); wrap.appendChild(bubble);
+  $("messages").appendChild(wrap);
+  $("messages").scrollTop=$("messages").scrollHeight;
+}
+
+function updateProfile(p){
+  if(!p) return;
+  const grid=$("profile");
+  grid.innerHTML="";
+  Object.keys(labels).forEach(k=>{
+    let v=p[k];
+    if(v===null||v===undefined||v==="") return;
+    if(jsonFields.has(k)){
+      try{
+        const x=JSON.parse(v);
+        if(Array.isArray(x)) v=x.join("、 ");
+      }catch(e){}
+    }
+    const item=document.createElement("div");
+    item.className="profile-item";
+    item.innerHTML='<div class="profile-label"></div><div class="profile-value"></div>';
+    item.querySelector(".profile-label").textContent=labels[k];
+    item.querySelector(".profile-value").textContent=String(v);
+    grid.appendChild(item);
+  });
+}
+
+async function startKiosk(){
+  $("startBtn").disabled=true;
+  $("startBtn").textContent="शुरू हो रहा है...";
+  try{
+    const res=await fetch("/api/kiosk/start",{
+      method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({beneficiary_id:$("beneficiaryId").value.trim()})
+    });
+    const raw=await res.text();
+    let data;
+    try{ data=JSON.parse(raw); }
+    catch(e){
+      throw new Error("सर्वर से सही उत्तर नहीं मिला ("+res.status+"). कृपया सर्वर लॉग देखें।");
+    }
+    if(!res.ok || data.status!=="ok") throw new Error(data.detail||data.error||"सत्र शुरू नहीं हुआ");
+    sessionId=data.session_id;
+    sessionEnded=false;
+    $("completeBox").style.display="none";
+    $("introView").style.display="none";
+    $("chatView").style.display="grid";
+    updateProfile(data.profile);
+    addMessage("agent",data.message);
+    $("messageInput").focus();
+  }catch(e){
+    alert(e.message);
+    $("startBtn").disabled=false;
+    $("startBtn").textContent="▶ बातचीत शुरू करें";
+  }
+}
+
+async function sendMessage(){
+  const input=$("messageInput");
+  const text=input.value.trim();
+  if(!text||busy||!sessionId) return;
+
+  busy=true;
+  input.value="";
+  input.disabled=true;
+  $("sendBtn").disabled=true;
+  $("chatStatus").textContent="उत्तर तैयार हो रहा है...";
+  addMessage("user",text);
+
+  try{
+    const res=await fetch("/api/kiosk/message",{
+      method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({session_id:sessionId,message:text})
+    });
+    const raw=await res.text();
+    let data;
+    try{ data=JSON.parse(raw); }
+    catch(e){
+      throw new Error("सर्वर से सही उत्तर नहीं मिला ("+res.status+"). कृपया सर्वर लॉग देखें।");
+    }
+    if(!res.ok || data.status!=="ok") throw new Error(data.detail||data.error||"उत्तर नहीं मिला");
+    addMessage("agent",data.message);
+    updateProfile(data.profile);
+    if(data.conversation_status==="ended_by_beneficiary"){
+      sessionEnded=true;
+      $("chatStatus").textContent="बातचीत समाप्त";
+      $("completeBox").style.display="block";
+      input.disabled=true;
+      $("sendBtn").disabled=true;
+    }
+  }catch(e){
+    addMessage("agent","क्षमा कीजिए, अभी उत्तर देने में समस्या हुई। कृपया अपना उत्तर फिर से भेजें।");
+  }finally{
+    busy=false;
+    input.disabled=sessionEnded;
+    $("sendBtn").disabled=sessionEnded;
+    if(!sessionEnded){
+      $("chatStatus").textContent="सक्रिय";
+      input.focus();
+    }
+  }
+}
+
+$("startBtn").addEventListener("click",startKiosk);
+$("sendBtn").addEventListener("click",sendMessage);
+$("messageInput").addEventListener("keydown",e=>{
+  if(e.key==="Enter" && !e.shiftKey){e.preventDefault();sendMessage();}
+});
+</script>
+</body>
+</html>
