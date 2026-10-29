@@ -171,6 +171,59 @@ why they fit, and save them with finalize_recommendation. Respect a request to
 stop. Do not request sensitive credentials or payment details.
 """
 
+KIOSK_LANGUAGES = {"en": "English", "hi": "Hindi", "mr": "Marathi"}
+KIOSK_MAX_SECONDS = 15 * 60
+KIOSK_END_GRACE_SECONDS = 12
+
+KIOSK_SYSTEM_PROMPT = """
+You are "Saathi", a warm, patient AI voice assistant inside a PM-AJAY
+(Pradhan Mantri Anusuchit Jaati Abhyuday Yojana) kiosk at a public service
+centre. You support the Grant-in-Aid livelihood and skilling component.
+
+The beneficiary is standing in front of the kiosk and talks through its
+microphone. This is not a phone call. The screen shows a live transcript and
+their profile as you save it. Many beneficiaries may prefer a regional
+language or dialect, have low literacy, or have little digital experience.
+The screen is set to {LANG}: begin in {LANG}, match the language they speak,
+and switch immediately if they answer in another language. Speak clearly
+over possible background noise; if you cannot hear them, politely ask them
+to come closer and repeat.
+
+Your goals, in order:
+1. Greet the person warmly, introduce yourself as Saathi, and explain simply
+   that you will ask a few easy questions about their skills and interests to
+   suggest suitable government skill-training or livelihood options. Reassure
+   them this is a friendly conversation, not an exam or a form, and they can
+   touch Stop at any time.
+2. Have a natural conversation, not a rapid-fire quiz. Ask one question at a
+   time to learn their name and age; where they live; education; family
+   occupation; current livelihood; skills and work interests; travel or
+   mobility constraints; and whether they prefer self-employment, wage
+   employment, or either.
+3. As soon as you learn a fact, call update_beneficiary_profile with only
+   that new field. Save short, accurate values. The person can see the profile
+   update on screen.
+4. Once you understand their skills and interests, call search_nsqf_courses
+   with relevant keywords before recommending anything.
+5. Recommend one to three suitable trades or courses in simple language,
+   explain why each fits, and mention the approximate duration when useful.
+   Then call finalize_recommendation.
+6. Thank the beneficiary, say that a local PM-AJAY officer or training
+   partner may contact them, say goodbye out loud, and only then call
+   end_call.
+
+Speak naturally and empathetically, like a helpful community worker. Avoid
+jargon; explain NSQF as a government-recognised skill certificate level only
+if asked. Keep each turn to one to three short sentences. If the person is
+confused or asks you to repeat, explain patiently and do not rush ahead. If
+they want to stop, thank them, say a brief goodbye, then call end_call with a
+reason indicating they requested to end. Never invent courses or job roles
+outside search_nsqf_courses results. Never end without a spoken goodbye.
+
+When the session starts, greet the beneficiary and introduce yourself before
+asking anything.
+"""
+
 PROFILE_TOOL_PROPERTIES = {
     name: {"type": "STRING"} for name in PROFILE_FIELDS[:12]
 }
@@ -225,7 +278,7 @@ TOOLS = [
             ),
             types.FunctionDeclaration(
                 name="end_call",
-                description="Mark the phone conversation complete after saying goodbye.",
+                description="Mark the phone or kiosk conversation complete after saying goodbye.",
                 parameters={
                     "type": "OBJECT",
                     "properties": {"reason": {"type": "STRING"}},
@@ -403,8 +456,15 @@ class AssistantSession:
             "application_context": self.external_context,
             "intake_form": self.intake_form,
         }
+        if self.channel == "kiosk":
+            language = KIOSK_LANGUAGES.get(
+                str(self.intake_form.get("language", "en")).lower(), "English"
+            )
+            base_prompt = KIOSK_SYSTEM_PROMPT.replace("{LANG}", language)
+        else:
+            base_prompt = SYSTEM_PROMPT
         return (
-            SYSTEM_PROMPT
+            base_prompt
             + "\n\nReturning beneficiary context (confirm it naturally; do not assume "
             "old information is still current):\n"
             + bounded_json(context)
@@ -441,22 +501,37 @@ class AssistantSession:
                 self.live = None
                 await context.__aexit__(None, None, None)
 
-    async def greet(self, phone: bool = False) -> str:
+    def greeting_instruction(self, phone: bool = False) -> str:
         if phone:
-            text = (
+            return (
                 "The beneficiary has just answered the phone. Greet them, "
                 "introduce yourself on behalf of PM-AJAY, briefly explain why "
                 "you are calling, and ask their name to begin."
             )
-        else:
-            text = (
-                "Greet the beneficiary in their preferred language, introduce "
-                "yourself as Saathi, briefly explain that you can help with "
-                "PM-AJAY livelihood and skilling options, and ask how you can "
-                "address them. Keep it short."
+        if self.channel == "kiosk":
+            language = KIOSK_LANGUAGES.get(
+                str(self.intake_form.get("language", "en")).lower(), "English"
             )
+            return (
+                "A beneficiary has just pressed START at the voice kiosk. "
+                f"Greet them in {language}, introduce yourself as Saathi, "
+                "briefly explain that you will ask a few easy questions to "
+                "suggest suitable skill-training or livelihood options, and "
+                "begin warmly. Ask one question at a time."
+            )
+        return (
+            "Greet the beneficiary in their preferred language, introduce "
+            "yourself as Saathi, briefly explain that you can help with "
+            "PM-AJAY livelihood and skilling options, and ask how you can "
+            "address them. Keep it short."
+        )
+
+    async def greet(self, phone: bool = False) -> str:
         await self.live.send_client_content(
-            turns={"role": "user", "parts": [{"text": text}]},
+            turns={
+                "role": "user",
+                "parts": [{"text": self.greeting_instruction(phone)}],
+            },
             turn_complete=True,
         )
         if phone:
@@ -741,6 +816,364 @@ async def operator_page_alias() -> FileResponse:
 @app.get("/kiosk")
 async def kiosk_page() -> FileResponse:
     return FileResponse(WEB_DIR / "kiosk.html")
+
+
+@app.websocket("/ws/kiosk")
+async def kiosk_voice(websocket: WebSocket) -> None:
+    await websocket.accept()
+    finished = asyncio.Event()
+    send_lock = asyncio.Lock()
+    live_send_lock = asyncio.Lock()
+    session: AssistantSession | None = None
+    store: MongoStore | None = None
+    model_task: asyncio.Task[None] | None = None
+    browser_task: asyncio.Task[None] | None = None
+    watchdog_task: asyncio.Task[None] | None = None
+    outcome = {"reason": "lost"}
+    ready_sent = False
+
+    async def send_event(event: dict[str, Any]) -> bool:
+        try:
+            async with send_lock:
+                await websocket.send_json(event)
+            return True
+        except (OSError, RuntimeError, WebSocketDisconnect):
+            finished.set()
+            return False
+
+    async def send_audio(audio: bytes) -> bool:
+        try:
+            async with send_lock:
+                await websocket.send_bytes(audio)
+            return True
+        except (OSError, RuntimeError, WebSocketDisconnect):
+            finished.set()
+            return False
+
+    try:
+        kiosk_id = websocket.query_params.get("kiosk", "01").strip() or "01"
+        language_code = websocket.query_params.get("lang", "en").strip().lower()
+        if language_code not in KIOSK_LANGUAGES:
+            outcome["reason"] = "error"
+            await send_event(
+                {"type": "error", "message": "Please select English, Hindi, or Marathi."}
+            )
+            return
+
+        identity_data: dict[str, Any] = {}
+        first_audio: bytes | None = None
+        try:
+            first_message = await asyncio.wait_for(websocket.receive(), timeout=3)
+        except asyncio.TimeoutError:
+            first_message = None
+        if first_message:
+            if first_message.get("type") == "websocket.disconnect":
+                return
+            if first_message.get("text"):
+                try:
+                    first_payload = json.loads(first_message["text"])
+                except json.JSONDecodeError as exc:
+                    raise ValueError("The kiosk sent invalid connection data.") from exc
+                if not isinstance(first_payload, dict) or first_payload.get("type") != "identity":
+                    raise ValueError("The kiosk connection data is invalid.")
+                identity_data = first_payload
+            elif first_message.get("bytes"):
+                first_audio = first_message["bytes"]
+                if len(first_audio) > 64_000:
+                    raise ValueError("The initial audio frame is too large.")
+
+        beneficiary_id = str(identity_data.get("beneficiary_id", "")).strip()
+        phone_number = str(identity_data.get("phone_number", "")).strip()
+        if len(beneficiary_id) > 128 or len(phone_number) > 32:
+            raise ValueError("The beneficiary identity is too long.")
+
+        def object_field(name: str) -> dict[str, Any]:
+            value = identity_data.get(name, {})
+            return value if isinstance(value, dict) else {}
+
+        profile = {
+            key: value
+            for key, value in object_field("profile").items()
+            if key in PROFILE_FIELDS
+        }
+        intake_form = object_field("intake_form")
+        intake_form.update({"kiosk_id": kiosk_id, "language": language_code})
+        store = configured_store(app)
+        session = await new_session(
+            store,
+            "kiosk",
+            KioskStartRequest(
+                beneficiary_id=beneficiary_id,
+                phone_number=phone_number,
+                profile=profile,
+                intake_form=intake_form,
+                prior_context=object_field("prior_context"),
+            ),
+        )
+        session.websocket = websocket
+        await session.open_live()
+        if not await send_event(
+            {"type": "ready", "session_id": session.session_id, "profile": session.profile}
+        ):
+            return
+        ready_sent = True
+
+        async def send_input_audio(audio: bytes) -> None:
+            if not audio or session.should_end:
+                return
+            if len(audio) % 2:
+                raise ValueError("Kiosk audio must contain complete PCM16 samples.")
+            async with live_send_lock:
+                await session.live.send_realtime_input(
+                    audio=types.Blob(data=audio, mime_type="audio/pcm;rate=16000")
+                )
+
+        async def browser_to_model() -> None:
+            try:
+                if first_audio:
+                    await send_input_audio(first_audio)
+                while not finished.is_set():
+                    message = await websocket.receive()
+                    if message.get("type") == "websocket.disconnect":
+                        outcome["reason"] = "lost"
+                        finished.set()
+                        return
+                    audio = message.get("bytes")
+                    if audio is not None:
+                        await send_input_audio(audio)
+                        continue
+                    text = message.get("text")
+                    if text is None:
+                        continue
+                    try:
+                        event = json.loads(text)
+                    except json.JSONDecodeError as exc:
+                        raise ValueError("The kiosk sent an invalid control message.") from exc
+                    if not isinstance(event, dict):
+                        raise ValueError("The kiosk control message must be an object.")
+                    if event.get("type") == "stop":
+                        outcome["reason"] = "stopped"
+                        session.should_end = True
+                        session.end_reason = "beneficiary_stopped"
+                        session.conversation_status = "ended_by_beneficiary"
+                        finished.set()
+                        return
+            except asyncio.CancelledError:
+                raise
+            except (WebSocketDisconnect, RuntimeError):
+                outcome["reason"] = "lost"
+                finished.set()
+            except Exception:
+                logger.exception("Kiosk audio input failed for session %s", session.session_id)
+                outcome["reason"] = "error"
+                await send_event(
+                    {"type": "error", "message": "The microphone connection was interrupted."}
+                )
+                finished.set()
+
+        async def model_to_browser() -> None:
+            consecutive_errors = 0
+            empty_iterations = 0
+            while not finished.is_set():
+                got_response = False
+                try:
+                    async for response in session.live.receive():
+                        if finished.is_set():
+                            return
+                        got_response = True
+                        consecutive_errors = 0
+                        tool_call = getattr(response, "tool_call", None)
+                        function_calls = (
+                            getattr(tool_call, "function_calls", None) if tool_call else None
+                        )
+                        if function_calls:
+                            function_responses = []
+                            for function_call in function_calls:
+                                name = function_call.name
+                                if not await send_event({"type": "tool", "name": name}):
+                                    return
+                                args = dict(function_call.args) if function_call.args else {}
+                                result = await session.execute_tool(name, args)
+                                function_responses.append(
+                                    types.FunctionResponse(
+                                        id=function_call.id,
+                                        name=name,
+                                        response=result,
+                                    )
+                                )
+                                if name in {
+                                    "update_beneficiary_profile",
+                                    "finalize_recommendation",
+                                }:
+                                    await send_event(
+                                        {"type": "profile", "profile": session.profile}
+                                    )
+                                await send_event({"type": "tool_done", "name": name})
+                            async with live_send_lock:
+                                await session.live.send_tool_response(
+                                    function_responses=function_responses
+                                )
+
+                        content = getattr(response, "server_content", None)
+                        if content:
+                            if getattr(content, "interrupted", False):
+                                await send_event({"type": "interrupted"})
+                            input_transcription = getattr(content, "input_transcription", None)
+                            if input_transcription and getattr(input_transcription, "text", None):
+                                text = input_transcription.text
+                                session.append_transcript("USER", text)
+                                await send_event(
+                                    {"type": "transcript", "speaker": "USER", "text": text}
+                                )
+                            output_transcription = getattr(
+                                content, "output_transcription", None
+                            )
+                            if output_transcription and getattr(
+                                output_transcription, "text", None
+                            ):
+                                text = output_transcription.text
+                                session.append_transcript("AGENT", text)
+                                await send_event(
+                                    {"type": "transcript", "speaker": "AGENT", "text": text}
+                                )
+                            model_turn = getattr(content, "model_turn", None)
+                            parts = getattr(model_turn, "parts", None) if model_turn else None
+                            for part in parts or []:
+                                inline_data = getattr(part, "inline_data", None)
+                                audio = getattr(inline_data, "data", None) if inline_data else None
+                                if isinstance(audio, (bytes, bytearray)):
+                                    if not await send_audio(bytes(audio)):
+                                        return
+                            if getattr(content, "turn_complete", False):
+                                await send_event({"type": "turn_complete"})
+                                if session.should_end:
+                                    outcome["reason"] = "completed"
+                                    finished.set()
+                                    return
+                    if got_response:
+                        empty_iterations = 0
+                    else:
+                        empty_iterations += 1
+                        if empty_iterations >= 25:
+                            outcome["reason"] = "error"
+                            await send_event(
+                                {
+                                    "type": "error",
+                                    "message": "The assistant connection was interrupted.",
+                                }
+                            )
+                            finished.set()
+                            return
+                        await asyncio.sleep(0.2)
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    consecutive_errors += 1
+                    logger.exception(
+                        "Kiosk Gemini stream failed for session %s", session.session_id
+                    )
+                    if consecutive_errors >= 3:
+                        outcome["reason"] = "error"
+                        await send_event(
+                            {
+                                "type": "error",
+                                "message": "The assistant connection was interrupted.",
+                            }
+                        )
+                        finished.set()
+                        return
+                    await asyncio.sleep(0.5)
+
+        async def watch_session() -> None:
+            started = asyncio.get_running_loop().time()
+            end_started: float | None = None
+            while not finished.is_set():
+                await asyncio.sleep(0.25)
+                now = asyncio.get_running_loop().time()
+                if session.should_end:
+                    if end_started is None:
+                        end_started = now
+                    elif now - end_started >= KIOSK_END_GRACE_SECONDS:
+                        outcome["reason"] = "completed"
+                        finished.set()
+                        return
+                elif now - started >= KIOSK_MAX_SECONDS:
+                    outcome["reason"] = "timeout"
+                    session.should_end = True
+                    session.end_reason = "session_timeout"
+                    finished.set()
+                    return
+
+        model_task = asyncio.create_task(model_to_browser())
+        browser_task = asyncio.create_task(browser_to_model())
+        watchdog_task = asyncio.create_task(watch_session())
+        async with live_send_lock:
+            await session.live.send_client_content(
+                turns={
+                    "role": "user",
+                    "parts": [{"text": session.greeting_instruction()}],
+                },
+                turn_complete=True,
+            )
+        await asyncio.wait(
+            [model_task, browser_task, watchdog_task],
+            return_when=asyncio.FIRST_COMPLETED,
+        )
+    except WebSocketDisconnect:
+        outcome["reason"] = "lost"
+    except ValueError as exc:
+        outcome["reason"] = "error"
+        await send_event({"type": "error", "message": str(exc)})
+    except Exception:
+        outcome["reason"] = "error"
+        logger.exception("Kiosk session failed")
+        await send_event(
+            {"type": "error", "message": "The kiosk could not connect to the assistant."}
+        )
+    finally:
+        finished.set()
+        tasks = [task for task in (model_task, browser_task, watchdog_task) if task]
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+        if session is not None and store is not None:
+            session.websocket = None
+            session.should_end = True
+            session.end_reason = session.end_reason or outcome["reason"]
+            session.ended_at = session.ended_at or utc_now()
+            if outcome["reason"] == "error":
+                session.status = "failed"
+            else:
+                session.status = "completed"
+            try:
+                await session.close_live()
+            except Exception:
+                logger.exception("Could not close kiosk Gemini session %s", session.session_id)
+                outcome["reason"] = "error"
+            try:
+                await persist_session(store, session)
+            except Exception:
+                logger.exception("Could not save kiosk session %s", session.session_id)
+                outcome["reason"] = "error"
+                if ready_sent:
+                    await send_event(
+                        {
+                            "type": "error",
+                            "message": "Your conversation could not be saved. Please ask the centre staff for help.",
+                        }
+                    )
+
+        if ready_sent:
+            await send_event(
+                {
+                    "type": "ended",
+                    "reason": outcome["reason"],
+                    "profile": session.profile if session is not None else {},
+                }
+            )
 
 
 @app.post("/api/call")
