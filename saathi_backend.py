@@ -342,9 +342,7 @@ class MongoStore:
         await self.db.beneficiaries.create_index(
             "identity_keys",
             unique=True,
-            partialFilterExpression={
-                "identity_keys": {"$type": "array", "$not": {"$size": 0}}
-            },
+            sparse=True,
         )
 
     async def load_context(self, keys: list[str]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
