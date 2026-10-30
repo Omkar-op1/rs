@@ -1573,3 +1573,379 @@ async def exotel_media(websocket: WebSocket) -> None:
             logger.exception("Could not persist completed call %s", session.session_id)
         session.websocket = None
         session.done.set()
+
+
+@app.websocket("/ws/assistant")
+async def assistant_voice(websocket: WebSocket) -> None:
+    """WebSocket entry point for mobile / web applications to reach Saathi.
+
+    The client first sends an ``identity`` text message (beneficiary_id,
+    phone_number, channel, profile, intake_form, prior_context). The backend
+    then opens a Gemini Live session and bridges the WebSocket to it:
+
+    * client text ``message`` -> Gemini user turn (transcript echoed back)
+    * client binary audio frames (PCM16 @ 16kHz) -> Gemini realtime input
+    * Gemini audio output -> client binary frames (PCM16 @ 24kHz)
+    * client ``stop`` / disconnect -> session ended and persisted
+
+    Existing kiosk (/ws/kiosk) and operator REST panels are untouched.
+    """
+    await websocket.accept()
+    finished = asyncio.Event()
+    send_lock = asyncio.Lock()
+    live_send_lock = asyncio.Lock()
+    session: AssistantSession | None = None
+    store: MongoStore | None = None
+    model_task: asyncio.Task[None] | None = None
+    browser_task: asyncio.Task[None] | None = None
+    outcome = {"reason": "lost"}
+    ready_sent = False
+
+    async def send_event(event: dict[str, Any]) -> bool:
+        try:
+            async with send_lock:
+                await websocket.send_json(event)
+            return True
+        except (OSError, RuntimeError, WebSocketDisconnect):
+            finished.set()
+            return False
+
+    async def send_audio(audio: bytes) -> bool:
+        try:
+            async with send_lock:
+                await websocket.send_bytes(audio)
+            return True
+        except (OSError, RuntimeError, WebSocketDisconnect):
+            finished.set()
+            return False
+
+    try:
+        identity_data: dict[str, Any] = {}
+        first_audio: bytes | None = None
+        try:
+            first_message = await asyncio.wait_for(websocket.receive(), timeout=15)
+        except asyncio.TimeoutError:
+            first_message = None
+        if first_message:
+            if first_message.get("type") == "websocket.disconnect":
+                return
+            if first_message.get("text"):
+                try:
+                    first_payload = json.loads(first_message["text"])
+                except json.JSONDecodeError as exc:
+                    raise ValueError("The client sent invalid connection data.") from exc
+                if not isinstance(first_payload, dict) or first_payload.get("type") != "identity":
+                    raise ValueError("The client connection data must be an identity message.")
+                identity_data = first_payload
+            elif first_message.get("bytes"):
+                first_audio = first_message["bytes"]
+
+        beneficiary_id = str(identity_data.get("beneficiary_id", "")).strip()
+        phone_number = str(identity_data.get("phone_number", "")).strip()
+        channel = str(identity_data.get("channel", "web")).strip().lower()
+        if channel in {"web_app", "mobile_app"}:
+            channel = "web" if channel == "web_app" else "mobile"
+        if channel not in {"web", "mobile", "kiosk"}:
+            channel = "web"
+        if len(beneficiary_id) > 128 or len(phone_number) > 32:
+            raise ValueError("The beneficiary identity is too long.")
+
+        def object_field(name: str) -> dict[str, Any]:
+            value = identity_data.get(name, {})
+            return value if isinstance(value, dict) else {}
+
+        profile = {
+            key: value
+            for key, value in object_field("profile").items()
+            if key in PROFILE_FIELDS
+        }
+        intake_form = object_field("intake_form")
+        store = configured_store(app)
+        session = await new_session(
+            store,
+            channel,
+            SessionStartRequest(
+                beneficiary_id=beneficiary_id,
+                phone_number=phone_number,
+                profile=profile,
+                intake_form=intake_form,
+                prior_context=object_field("prior_context"),
+            ),
+        )
+        session.websocket = websocket
+        await session.open_live()
+        if not await send_event(
+            {
+                "type": "ready",
+                "session_id": session.session_id,
+                "channel": session.channel,
+                "profile": session.profile,
+            }
+        ):
+            return
+        ready_sent = True
+
+        async def send_input_audio(audio: bytes) -> None:
+            if not audio or session.should_end:
+                return
+            if len(audio) % 2:
+                raise ValueError("Assistant audio must contain complete PCM16 samples.")
+            async with live_send_lock:
+                await session.live.send_realtime_input(
+                    audio=types.Blob(data=audio, mime_type="audio/pcm;rate=16000")
+                )
+
+        async def browser_to_model() -> None:
+            try:
+                if first_audio:
+                    await send_input_audio(first_audio)
+                while not finished.is_set():
+                    message = await websocket.receive()
+                    if message.get("type") == "websocket.disconnect":
+                        outcome["reason"] = "lost"
+                        finished.set()
+                        return
+                    audio = message.get("bytes")
+                    if audio is not None:
+                        await send_input_audio(audio)
+                        continue
+                    text = message.get("text")
+                    if text is None:
+                        continue
+                    try:
+                        event = json.loads(text)
+                    except json.JSONDecodeError as exc:
+                        raise ValueError("The client sent an invalid control message.") from exc
+                    if not isinstance(event, dict):
+                        raise ValueError("The client control message must be an object.")
+                    event_type = event.get("type")
+                    if event_type == "message":
+                        message_text = str(event.get("text", "")).strip()
+                        if not message_text:
+                            continue
+                        session.append_transcript("USER", message_text)
+                        await send_event(
+                            {"type": "transcript", "speaker": "USER", "text": message_text}
+                        )
+                        async with live_send_lock:
+                            await session.live.send_client_content(
+                                turns={"role": "user", "parts": [{"text": message_text}]},
+                                turn_complete=True,
+                            )
+                    elif event_type == "audio":
+                        data_b64 = event.get("data")
+                        if data_b64:
+                            await send_input_audio(base64.b64decode(data_b64))
+                    elif event_type == "stop":
+                        outcome["reason"] = "stopped"
+                        session.should_end = True
+                        session.end_reason = "user_stopped"
+                        session.conversation_status = "ended_by_beneficiary"
+                        finished.set()
+                        return
+            except asyncio.CancelledError:
+                raise
+            except (WebSocketDisconnect, RuntimeError):
+                outcome["reason"] = "lost"
+                finished.set()
+            except Exception:
+                logger.exception(
+                    "Assistant WS input failed for session %s",
+                    session.session_id if session is not None else "unknown",
+                )
+                outcome["reason"] = "error"
+                await send_event(
+                    {"type": "error", "message": "The assistant connection was interrupted."}
+                )
+                finished.set()
+
+        async def model_to_browser() -> None:
+            consecutive_errors = 0
+            empty_iterations = 0
+            while not finished.is_set():
+                got_response = False
+                try:
+                    async for response in session.live.receive():
+                        if finished.is_set():
+                            return
+                        got_response = True
+                        consecutive_errors = 0
+                        tool_call = getattr(response, "tool_call", None)
+                        function_calls = (
+                            getattr(tool_call, "function_calls", None) if tool_call else None
+                        )
+                        if function_calls:
+                            function_responses = []
+                            for function_call in function_calls:
+                                name = function_call.name
+                                if not await send_event({"type": "tool", "name": name}):
+                                    return
+                                args = dict(function_call.args) if function_call.args else {}
+                                result = await session.execute_tool(name, args)
+                                function_responses.append(
+                                    types.FunctionResponse(
+                                        id=function_call.id,
+                                        name=name,
+                                        response=result,
+                                    )
+                                )
+                                if name in {
+                                    "update_beneficiary_profile",
+                                    "finalize_recommendation",
+                                }:
+                                    await send_event(
+                                        {"type": "profile", "profile": session.profile}
+                                    )
+                                await send_event({"type": "tool_done", "name": name})
+                            async with live_send_lock:
+                                await session.live.send_tool_response(
+                                    function_responses=function_responses
+                                )
+
+                        content = getattr(response, "server_content", None)
+                        if content:
+                            if getattr(content, "interrupted", False):
+                                await send_event({"type": "interrupted"})
+                            input_transcription = getattr(content, "input_transcription", None)
+                            if input_transcription and getattr(input_transcription, "text", None):
+                                text = input_transcription.text
+                                session.append_transcript("USER", text)
+                                await send_event(
+                                    {"type": "transcript", "speaker": "USER", "text": text}
+                                )
+                            output_transcription = getattr(
+                                content, "output_transcription", None
+                            )
+                            if output_transcription and getattr(
+                                output_transcription, "text", None
+                            ):
+                                text = output_transcription.text
+                                session.append_transcript("AGENT", text)
+                                await send_event(
+                                    {"type": "transcript", "speaker": "AGENT", "text": text}
+                                )
+                            model_turn = getattr(content, "model_turn", None)
+                            parts = getattr(model_turn, "parts", None) if model_turn else None
+                            for part in parts or []:
+                                inline_data = getattr(part, "inline_data", None)
+                                audio = getattr(inline_data, "data", None) if inline_data else None
+                                if isinstance(audio, (bytes, bytearray)):
+                                    if not await send_audio(bytes(audio)):
+                                        return
+                            if getattr(content, "turn_complete", False):
+                                await send_event({"type": "turn_complete"})
+                                if session.should_end:
+                                    outcome["reason"] = "completed"
+                                    finished.set()
+                                    return
+                    if got_response:
+                        empty_iterations = 0
+                    else:
+                        empty_iterations += 1
+                        if empty_iterations >= 25:
+                            outcome["reason"] = "error"
+                            await send_event(
+                                {
+                                    "type": "error",
+                                    "message": "The assistant connection was interrupted.",
+                                }
+                            )
+                            finished.set()
+                            return
+                        await asyncio.sleep(0.2)
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    consecutive_errors += 1
+                    logger.exception(
+                        "Assistant Gemini stream failed for session %s",
+                        session.session_id if session is not None else "unknown",
+                    )
+                    if consecutive_errors >= 3:
+                        outcome["reason"] = "error"
+                        await send_event(
+                            {
+                                "type": "error",
+                                "message": "The assistant connection was interrupted.",
+                            }
+                        )
+                        finished.set()
+                        return
+                    await asyncio.sleep(0.5)
+
+        model_task = asyncio.create_task(model_to_browser())
+        browser_task = asyncio.create_task(browser_to_model())
+        async with live_send_lock:
+            await session.live.send_client_content(
+                turns={
+                    "role": "user",
+                    "parts": [{"text": session.greeting_instruction()}],
+                },
+                turn_complete=True,
+            )
+        await asyncio.wait(
+            [model_task, browser_task],
+            return_when=asyncio.FIRST_COMPLETED,
+        )
+    except WebSocketDisconnect:
+        outcome["reason"] = "lost"
+    except ValueError as exc:
+        outcome["reason"] = "error"
+        await send_event({"type": "error", "message": str(exc)})
+    except Exception:
+        outcome["reason"] = "error"
+        logger.exception("Assistant session failed")
+        await send_event(
+            {"type": "error", "message": "Could not connect to the assistant."}
+        )
+    finally:
+        finished.set()
+        tasks = [task for task in (model_task, browser_task) if task]
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+        if session is not None and store is not None:
+            session.websocket = None
+            session.should_end = True
+            session.end_reason = session.end_reason or outcome["reason"]
+            session.ended_at = session.ended_at or utc_now()
+            if outcome["reason"] == "error":
+                session.status = "failed"
+            else:
+                session.status = "completed"
+            try:
+                await session.close_live()
+            except Exception:
+                logger.exception(
+                    "Could not close assistant Gemini session %s",
+                    session.session_id if session is not None else "unknown",
+                )
+                outcome["reason"] = "error"
+            try:
+                await persist_session(store, session)
+            except Exception:
+                logger.exception(
+                    "Could not save assistant session %s",
+                    session.session_id if session is not None else "unknown",
+                )
+                outcome["reason"] = "error"
+                if ready_sent:
+                    await send_event(
+                        {
+                            "type": "error",
+                            "message": "Your conversation could not be saved.",
+                        }
+                    )
+
+        if ready_sent:
+            await send_event(
+                {
+                    "type": "ended",
+                    "reason": outcome["reason"],
+                    "session_id": session.session_id if session is not None else None,
+                    "profile": session.profile if session is not None else {},
+                }
+            )
