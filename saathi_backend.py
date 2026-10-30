@@ -391,22 +391,39 @@ class MongoStore:
         session_id = record.pop("session_id")
         record["_id"] = session_id
         await self.db.sessions.replace_one({"_id": session_id}, record, upsert=True)
-        keys = record.get("identity_keys", [])
-        if keys:
-            await self.db.beneficiaries.update_one(
-                {"identity_keys": {"$in": keys}},
-                {
-                    "$set": {
-                        "identity_keys": keys,
-                        "profile": record.get("profile", {}),
-                        "phone_number": record.get("phone_number"),
-                        "updated_at": record.get("ended_at"),
-                    },
-                    "$addToSet": {"session_ids": session_id},
-                    "$setOnInsert": {"created_at": record.get("started_at")},
-                },
-                upsert=True,
-            )
+        keys = list(record.get("identity_keys", []))
+        if not keys:
+            keys = [f"session:{session_id}"]
+
+        profile = dict(record.get("profile") or {})
+        beneficiary = {
+            **profile,
+            "beneficiaryId": (
+                record.get("identity") or record.get("phone_number") or session_id
+            ),
+            "call_id": session_id,
+            "phone_number": record.get("phone_number"),
+            "phone": record.get("phone_number"),
+            "status": record.get("status", "completed"),
+            "call_started_at": record.get("started_at"),
+            "call_ended_at": record.get("ended_at"),
+            "raw_transcript": "\n".join(
+                f"{item.get('speaker', '')}: {item.get('text', '')}"
+                for item in record.get("transcript", [])
+            ),
+            "identity_keys": keys,
+            "profile": profile,
+            "updated_at": record.get("ended_at"),
+        }
+        await self.db.beneficiaries.update_one(
+            {"identity_keys": {"$in": keys}},
+            {
+                "$set": beneficiary,
+                "$addToSet": {"session_ids": session_id},
+                "$setOnInsert": {"created_at": record.get("started_at")},
+            },
+            upsert=True,
+        )
 
 
 @dataclass
