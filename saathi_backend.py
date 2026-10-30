@@ -339,7 +339,13 @@ class MongoStore:
 
     async def initialize(self) -> None:
         await self.db.sessions.create_index([("identity_keys", 1), ("ended_at", -1)])
-        await self.db.beneficiaries.create_index("identity_keys", unique=True)
+        await self.db.beneficiaries.create_index(
+            "identity_keys",
+            unique=True,
+            partialFilterExpression={
+                "identity_keys": {"$type": "array", "$not": {"$size": 0}}
+            },
+        )
 
     async def load_context(self, keys: list[str]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
         if not keys:
