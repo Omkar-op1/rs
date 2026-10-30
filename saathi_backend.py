@@ -838,7 +838,6 @@ async def kiosk_voice(websocket: WebSocket) -> None:
     model_task: asyncio.Task[None] | None = None
     browser_task: asyncio.Task[None] | None = None
     watchdog_task: asyncio.Task[None] | None = None
-    ping_task: asyncio.Task[None] | None = None
     outcome = {"reason": "lost"}
     ready_sent = False
 
@@ -1140,22 +1139,9 @@ async def kiosk_voice(websocket: WebSocket) -> None:
                     finished.set()
                     return
 
-        async def ping_websocket() -> None:
-            """Send WebSocket ping every 20s to detect and prevent dead connections."""
-            while not finished.is_set():
-                try:
-                    await asyncio.sleep(20)
-                    if finished.is_set():
-                        return
-                    await websocket.ping()
-                except Exception:
-                    finished.set()
-                    return
-
         model_task = asyncio.create_task(model_to_browser())
         browser_task = asyncio.create_task(browser_to_model())
         watchdog_task = asyncio.create_task(watch_session())
-        ping_task = asyncio.create_task(ping_websocket())
         async with live_send_lock:
             await session.live.send_client_content(
                 turns={
@@ -1165,7 +1151,7 @@ async def kiosk_voice(websocket: WebSocket) -> None:
                 turn_complete=True,
             )
         await asyncio.wait(
-            [model_task, browser_task, watchdog_task, ping_task],
+            [model_task, browser_task, watchdog_task],
             return_when=asyncio.FIRST_COMPLETED,
         )
     except WebSocketDisconnect:
@@ -1183,7 +1169,7 @@ async def kiosk_voice(websocket: WebSocket) -> None:
         finished.set()
         tasks = [
             task
-            for task in (model_task, browser_task, watchdog_task, ping_task)
+            for task in (model_task, browser_task, watchdog_task)
             if task
         ]
         for task in tasks:
