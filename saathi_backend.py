@@ -838,6 +838,7 @@ async def kiosk_voice(websocket: WebSocket) -> None:
     model_task: asyncio.Task[None] | None = None
     browser_task: asyncio.Task[None] | None = None
     watchdog_task: asyncio.Task[None] | None = None
+    ping_task: asyncio.Task[None] | None = None
     outcome = {"reason": "lost"}
     ready_sent = False
 
@@ -927,20 +928,32 @@ async def kiosk_voice(websocket: WebSocket) -> None:
             return
         ready_sent = True
 
-        async def send_input_audio(audio: bytes) -> None:
+        async def send_input_audio(audio: bytes) -> bool:
+            """Send one PCM16 audio frame to Gemini. Returns False on failure."""
             if not audio or session.should_end:
-                return
+                return True
+            # Pad to even byte length (complete PCM16 samples) instead of crashing.
             if len(audio) % 2:
-                raise ValueError("Kiosk audio must contain complete PCM16 samples.")
-            async with live_send_lock:
-                await session.live.send_realtime_input(
-                    audio=types.Blob(data=audio, mime_type="audio/pcm;rate=16000")
+                audio = audio + b"\x00"
+            try:
+                async with live_send_lock:
+                    await session.live.send_realtime_input(
+                        audio=types.Blob(data=audio, mime_type="audio/pcm;rate=16000")
+                    )
+                return True
+            except Exception:
+                logger.exception(
+                    "Failed to send audio frame to Gemini for session %s", session.session_id
                 )
+                return False
 
         async def browser_to_model() -> None:
+            consecutive_frame_errors = 0
             try:
                 if first_audio:
-                    await send_input_audio(first_audio)
+                    ok = await send_input_audio(first_audio)
+                    if not ok:
+                        consecutive_frame_errors += 1
                 while not finished.is_set():
                     message = await websocket.receive()
                     if message.get("type") == "websocket.disconnect":
@@ -949,7 +962,21 @@ async def kiosk_voice(websocket: WebSocket) -> None:
                         return
                     audio = message.get("bytes")
                     if audio is not None:
-                        await send_input_audio(audio)
+                        ok = await send_input_audio(audio)
+                        if ok:
+                            consecutive_frame_errors = 0
+                        else:
+                            consecutive_frame_errors += 1
+                            if consecutive_frame_errors >= 5:
+                                outcome["reason"] = "error"
+                                await send_event(
+                                    {
+                                        "type": "error",
+                                        "message": "The microphone connection was interrupted.",
+                                    }
+                                )
+                                finished.set()
+                                return
                         continue
                     text = message.get("text")
                     if text is None:
@@ -1113,9 +1140,22 @@ async def kiosk_voice(websocket: WebSocket) -> None:
                     finished.set()
                     return
 
+        async def ping_websocket() -> None:
+            """Send WebSocket ping every 20s to detect and prevent dead connections."""
+            while not finished.is_set():
+                try:
+                    await asyncio.sleep(20)
+                    if finished.is_set():
+                        return
+                    await websocket.ping()
+                except Exception:
+                    finished.set()
+                    return
+
         model_task = asyncio.create_task(model_to_browser())
         browser_task = asyncio.create_task(browser_to_model())
         watchdog_task = asyncio.create_task(watch_session())
+        ping_task = asyncio.create_task(ping_websocket())
         async with live_send_lock:
             await session.live.send_client_content(
                 turns={
@@ -1125,7 +1165,7 @@ async def kiosk_voice(websocket: WebSocket) -> None:
                 turn_complete=True,
             )
         await asyncio.wait(
-            [model_task, browser_task, watchdog_task],
+            [model_task, browser_task, watchdog_task, ping_task],
             return_when=asyncio.FIRST_COMPLETED,
         )
     except WebSocketDisconnect:
@@ -1141,7 +1181,11 @@ async def kiosk_voice(websocket: WebSocket) -> None:
         )
     finally:
         finished.set()
-        tasks = [task for task in (model_task, browser_task, watchdog_task) if task]
+        tasks = [
+            task
+            for task in (model_task, browser_task, watchdog_task, ping_task)
+            if task
+        ]
         for task in tasks:
             if not task.done():
                 task.cancel()
