@@ -753,12 +753,17 @@ async def finish_session(
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    uri = os.getenv("MONGODB_URI")
+    uri = os.getenv(
+        "MONGODB_URI",
+        "mongodb+srv://sih2026:sihwinner@cluster0.vwmxz30.mongodb.net/rozgarsarthi?retryWrites=true&w=majority",
+    )
     if uri:
         client = AsyncIOMotorClient(uri, serverSelectionTimeoutMS=5000)
         try:
             await client.admin.command("ping")
-            store = MongoStore(client, os.getenv("MONGODB_DATABASE", "pmajay_saathi"))
+            store = MongoStore(
+                client, os.getenv("MONGODB_DATABASE", "rozgarsarthi")
+            )
             await store.initialize()
             app.state.mongo_client = client
             app.state.store = store
