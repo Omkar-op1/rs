@@ -396,31 +396,93 @@ class MongoStore:
             keys = [f"session:{session_id}"]
 
         profile = dict(record.get("profile") or {})
-        beneficiary = {
+        beneficiary_id = (
+            record.get("identity")
+            or record.get("phone_number")
+            or f"RS-{secrets.randbelow(9_000_000) + 1_000_000}"
+        )
+        transcript = "\n".join(
+            f"{item.get('speaker', '')}: {item.get('text', '')}"
+            for item in record.get("transcript", [])
+        )
+        now = record.get("ended_at") or utc_now()
+        defaults = {
+            "beneficiaryId": beneficiary_id,
+            "status": "Registered",
+            "profile_complete": 1 if profile else 0,
+            "raw_transcript": transcript,
+            "name": "Unknown Citizen",
+            "gender": "Other",
+            "skillGap": [],
+            "verificationStatus": "Pending",
+            "trainingStatus": "Not Started",
+            "trainingProgress": 0,
+            "attendance": 0,
+            "followUpStatus": "Due",
+            "priority": "Normal",
+            "lastContactDays": 0,
+            "callsLogged": 0,
+            "missedSessions": 0,
+            "monthlyIncome": 0,
+            "skills": [],
+            "interests": [],
+            "recommended_trades": [],
+            "recommended_nsqf_courses": [],
+            "skill_gaps": [],
+            "scheme": "PM-AJAY",
+            "createdAt": record.get("started_at") or now,
+            "updatedAt": now,
+        }
+        updates = {
             **profile,
-            "beneficiaryId": (
-                record.get("identity") or record.get("phone_number") or session_id
-            ),
+            "beneficiaryId": beneficiary_id,
             "call_id": session_id,
-            "phone_number": record.get("phone_number"),
-            "phone": record.get("phone_number"),
-            "status": record.get("status", "completed"),
             "call_started_at": record.get("started_at"),
-            "call_ended_at": record.get("ended_at"),
-            "raw_transcript": "\n".join(
-                f"{item.get('speaker', '')}: {item.get('text', '')}"
-                for item in record.get("transcript", [])
-            ),
+            "call_ended_at": now,
             "identity_keys": keys,
             "profile": profile,
-            "updated_at": record.get("ended_at"),
+            "updatedAt": now,
         }
+        phone_number = record.get("phone_number")
+        if phone_number:
+            updates["phone_number"] = phone_number
+            updates["phone"] = phone_number
+        if "village_district" in profile:
+            updates["address"] = profile["village_district"]
+        if "family_occupation" in profile:
+            updates["background"] = profile["family_occupation"]
+        if transcript:
+            updates["raw_transcript"] = transcript
+        updates.setdefault("profile_complete", 1 if profile else 0)
+        beneficiary_query = {
+            "$or": [
+                {"identity_keys": {"$in": keys}},
+                {"beneficiaryId": beneficiary_id},
+                *(
+                    [{"phone_number": phone_number}, {"phone": phone_number}]
+                    if phone_number
+                    else []
+                ),
+            ]
+        }
+        existing = await self.db.beneficiaries.find_one(beneficiary_query)
+        if existing is None:
+            updates = {**defaults, **updates}
+        else:
+            updates = {
+                **{
+                    key: value
+                    for key, value in defaults.items()
+                    if key not in existing
+                },
+                **updates,
+            }
         await self.db.beneficiaries.update_one(
-            {"identity_keys": {"$in": keys}},
+            beneficiary_query,
             {
-                "$set": beneficiary,
+                "$set": updates,
+                "$setOnInsert": defaults,
                 "$addToSet": {"session_ids": session_id},
-                "$setOnInsert": {"created_at": record.get("started_at")},
             },
             upsert=True,
         )
@@ -983,7 +1045,7 @@ async def kiosk_voice(websocket: WebSocket) -> None:
                             consecutive_frame_errors = 0
                         else:
                             consecutive_frame_errors += 1
-                            if consecutive_frame_errors >= 5:
+                            if consecutive_frame_errors >= 20:
                                 outcome["reason"] = "error"
                                 await send_event(
                                     {
@@ -1025,7 +1087,6 @@ async def kiosk_voice(websocket: WebSocket) -> None:
 
         async def model_to_browser() -> None:
             consecutive_errors = 0
-            empty_iterations = 0
             while not finished.is_set():
                 got_response = False
                 try:
@@ -1102,21 +1163,8 @@ async def kiosk_voice(websocket: WebSocket) -> None:
                                     outcome["reason"] = "completed"
                                     finished.set()
                                     return
-                    if got_response:
-                        empty_iterations = 0
-                    else:
-                        empty_iterations += 1
-                        if empty_iterations >= 25:
-                            outcome["reason"] = "error"
-                            await send_event(
-                                {
-                                    "type": "error",
-                                    "message": "The assistant connection was interrupted.",
-                                }
-                            )
-                            finished.set()
-                            return
-                        await asyncio.sleep(0.2)
+                    if not got_response:
+                        await asyncio.sleep(0.5)
                 except asyncio.CancelledError:
                     raise
                 except Exception:
