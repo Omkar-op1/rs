@@ -481,7 +481,6 @@ class MongoStore:
             beneficiary_query,
             {
                 "$set": updates,
-                "$setOnInsert": defaults,
                 "$addToSet": {"session_ids": session_id},
             },
             upsert=True,
