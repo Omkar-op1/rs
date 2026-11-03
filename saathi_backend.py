@@ -34,6 +34,7 @@ logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
 
 PROFILE_FIELDS = (
     "name",
+    "phone_number",
     "age",
     "gender",
     "village_district",
@@ -162,13 +163,17 @@ NSQF_COURSES = [
 SYSTEM_PROMPT = """
 You are Saathi, a warm and patient PM-AJAY livelihood and skilling assistant.
 Match the beneficiary's language and dialect; use short, simple sentences and
-ask one question at a time. Understand their name, age, location, education,
+ask one question at a time. At the beginning, ask for their name and then ask
+for a phone number. The phone number is optional: if they do not know it,
+decline, or do not want to share it, acknowledge that and continue without
+pressuring them. Understand their name, age, location, education,
 family occupation, current livelihood, skills, interests, travel constraints,
 and employment preference. Save facts incrementally with
 update_beneficiary_profile. Search the real course catalogue before making
 recommendations; never invent a course. Recommend suitable options, explain
 why they fit, and save them with finalize_recommendation. Respect a request to
-stop. Do not request sensitive credentials or payment details.
+stop. Before ending, ask whether they have any questions and answer them
+patiently. Do not request sensitive credentials or payment details.
 """
 
 KIOSK_LANGUAGES = {"en": "English", "hi": "Hindi", "mr": "Marathi"}
@@ -196,21 +201,29 @@ Your goals, in order:
    them this is a friendly conversation, not an exam or a form, and they can
    touch Stop at any time.
 2. Have a natural conversation, not a rapid-fire quiz. Ask one question at a
-   time to learn their name and age; where they live; education; family
+   time to learn their name, then ask for their phone number. The phone number
+   is optional; never pressure someone who does not provide it. Then learn
+   their age; where they live; education; family
    occupation; current livelihood; skills and work interests; travel or
    mobility constraints; and whether they prefer self-employment, wage
    employment, or either.
 3. As soon as you learn a fact, call update_beneficiary_profile with only
-   that new field. Save short, accurate values. The person can see the profile
-   update on screen.
+   that new field. Include a phone number only when the beneficiary provides
+   or confirms it. If a phone number is provided during the conversation,
+   treat the conversation as a follow-up to that beneficiary's prior sessions
+   and use the returned previous context to confirm what is still current.
+   Save short, accurate values. The person can see the profile update on
+   screen.
 4. Once you understand their skills and interests, call search_nsqf_courses
    with relevant keywords before recommending anything.
 5. Recommend one to three suitable trades or courses in simple language,
    explain why each fits, and mention the approximate duration when useful.
    Then call finalize_recommendation.
-6. Thank the beneficiary, say that a local PM-AJAY officer or training
-   partner may contact them, say goodbye out loud, and only then call
-   end_call.
+6. Ask, "Do you have any questions?" and give the beneficiary time to ask
+   questions. Answer every question patiently before offering to end. Only
+   after they say they have no more questions, thank the beneficiary, say that
+   a local PM-AJAY officer or training partner may contact them, say goodbye
+   out loud, and then call end_call.
 
 Speak naturally and empathetically, like a helpful community worker. Avoid
 jargon; explain NSQF as a government-recognised skill certificate level only
@@ -221,11 +234,20 @@ reason indicating they requested to end. Never invent courses or job roles
 outside search_nsqf_courses results. Never end without a spoken goodbye.
 
 When the session starts, greet the beneficiary and introduce yourself before
-asking anything.
+asking anything. Ask for their name first and their optional phone number
+second, one question at a time.
 """
 
 PROFILE_TOOL_PROPERTIES = {
-    name: {"type": "STRING"} for name in PROFILE_FIELDS[:12]
+    name: {"type": "STRING"}
+    for name in PROFILE_FIELDS
+    if name
+    not in {
+        "recommended_trades",
+        "recommended_nsqf_courses",
+        "skill_gaps",
+        "recommendation_summary",
+    }
 }
 PROFILE_TOOL_PROPERTIES.update(
     {
@@ -241,7 +263,12 @@ TOOLS = [
         function_declarations=[
             types.FunctionDeclaration(
                 name="update_beneficiary_profile",
-                description="Save only the new beneficiary profile facts learned during this turn.",
+                description=(
+                    "Save only the new beneficiary profile facts learned during "
+                    "this turn. A phone number is optional. When a beneficiary "
+                    "provides one, save it and use the returned prior context "
+                    "as a follow-up to earlier sessions."
+                ),
                 parameters={"type": "OBJECT", "properties": PROFILE_TOOL_PROPERTIES},
             ),
             types.FunctionDeclaration(
@@ -491,6 +518,7 @@ class MongoStore:
 class AssistantSession:
     session_id: str
     channel: str
+    store: MongoStore = field(repr=False)
     identity: str | None
     phone_number: str | None
     keys: list[str]
@@ -588,7 +616,9 @@ class AssistantSession:
             return (
                 "The beneficiary has just answered the phone. Greet them, "
                 "introduce yourself on behalf of PM-AJAY, briefly explain why "
-                "you are calling, and ask their name to begin."
+                "you are calling, ask their name first, and then ask for their "
+                "phone number. The phone number is optional: if they do not "
+                "provide it, do not ask repeatedly and continue the conversation."
             )
         if self.channel == "kiosk":
             language = KIOSK_LANGUAGES.get(
@@ -598,8 +628,10 @@ class AssistantSession:
                 "A beneficiary has just pressed START at the voice kiosk. "
                 f"Greet them in {language}, introduce yourself as Saathi, "
                 "briefly explain that you will ask a few easy questions to "
-                "suggest suitable skill-training or livelihood options, and "
-                "begin warmly. Ask one question at a time."
+                "suggest suitable skill-training or livelihood options. Ask "
+                "their name first and then ask for an optional phone number; "
+                "if they do not provide it, continue without pressure. Ask "
+                "one question at a time."
             )
         return (
             "Greet the beneficiary in their preferred language, introduce "
@@ -623,8 +655,36 @@ class AssistantSession:
     async def execute_tool(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
         if name == "update_beneficiary_profile":
             updates = {key: value for key, value in args.items() if key in PROFILE_FIELDS}
+            phone_number = updates.get("phone_number")
+            if phone_number is not None:
+                phone_number = str(phone_number).strip()
+                if phone_number:
+                    self.phone_number = phone_number
+                    self.keys = identity_keys(self.identity, phone_number)
+                    previous_profile, history = await self.store.load_context(self.keys)
+                    current_profile = dict(self.profile)
+                    self.profile = dict(previous_profile)
+                    self.profile.update(current_profile)
+                    self.prior_history = history
+                    updates["phone_number"] = phone_number
+                else:
+                    updates.pop("phone_number", None)
             self.profile.update(updates)
-            return {"status": "ok", "updated_fields": list(updates)}
+            result: dict[str, Any] = {
+                "status": "ok",
+                "updated_fields": list(updates),
+            }
+            if phone_number:
+                result["follow_up_context"] = {
+                    "profile": self.profile,
+                    "recent_sessions": self.prior_history,
+                    "instruction": (
+                        "This is a follow-up conversation. Confirm older facts "
+                        "naturally and ask what has changed; do not assume they "
+                        "are still current."
+                    ),
+                }
+            return result
         if name == "search_nsqf_courses":
             keywords = args.get("keywords", [])
             if not isinstance(keywords, list):
@@ -794,6 +854,7 @@ async def new_session(
     session = AssistantSession(
         session_id=secrets.token_urlsafe(24),
         channel=channel,
+        store=store,
         identity=request.beneficiary_id.strip() or None,
         phone_number=request.phone_number.strip() or None,
         keys=keys,
