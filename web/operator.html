@@ -12,6 +12,9 @@
 
 <title>SAATHI | Livelihood Assistance</title>
 
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 
 <style>
 
@@ -1663,6 +1666,209 @@ input:focus-visible {
 
     outline-offset: 2px;
 
+}
+
+/* =========================================================
+   KIOSK-CONSISTENT VISUAL SYSTEM
+   ========================================================= */
+
+:root {
+    --navy-dark: #0a2140;
+    --navy: #12355b;
+    --navy-hover: #1a4a7c;
+    --navy-light: #e8f1fb;
+    --saffron: #f28c28;
+    --saffron-light: #fff3e4;
+    --green: #1f9d61;
+    --green-light: #e5f6ed;
+    --red: #d92d20;
+    --red-light: #fef0ef;
+    --bg: #f2f5fa;
+    --surface-soft: #f8fbff;
+    --border: #dfe6ef;
+    --border-dark: #c9d5e2;
+    --text: #17212b;
+    --text-dark: #12355b;
+    --muted: #5d6b7a;
+    --muted-light: #8290a0;
+}
+
+body {
+    font-family: "Noto Sans", "Segoe UI", "Noto Sans Devanagari", Arial, sans-serif;
+    background:
+        radial-gradient(circle at 92% 0%, rgba(242, 140, 40, .12), transparent 28rem),
+        radial-gradient(circle at 8% 100%, rgba(31, 157, 97, .08), transparent 30rem),
+        var(--bg);
+}
+
+.sidebar {
+    background: linear-gradient(180deg, #0a2140 0%, #12355b 100%);
+    box-shadow: 10px 0 30px rgba(10, 33, 64, .12);
+}
+
+.brand {
+    height: 88px;
+}
+
+.brand-mark {
+    border-radius: 16px;
+    background: linear-gradient(140deg, #1a4a7c, #0a2140);
+    box-shadow: 0 8px 20px rgba(10, 33, 64, .3);
+    position: relative;
+}
+
+.brand-mark::after {
+    content: "";
+    position: absolute;
+    right: -4px;
+    bottom: -4px;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: var(--saffron);
+    border: 3px solid var(--navy-dark);
+}
+
+.nav-item {
+    border-radius: 12px;
+}
+
+.nav-item.active {
+    border-left: 0;
+    padding-left: 12px;
+    background: rgba(255, 255, 255, .16);
+    box-shadow: inset 3px 0 0 var(--saffron);
+}
+
+.header {
+    height: 88px;
+    background: rgba(255, 255, 255, .88);
+    box-shadow: 0 1px 0 rgba(18, 53, 91, .04);
+    backdrop-filter: blur(12px);
+}
+
+.content {
+    padding-top: 30px;
+}
+
+.breadcrumb {
+    color: var(--muted);
+}
+
+.call-bar,
+.call-meta,
+.panel {
+    border: 1px solid rgba(201, 213, 226, .9);
+    border-radius: 20px;
+    box-shadow: 0 12px 34px rgba(18, 53, 91, .08);
+}
+
+.call-bar {
+    padding: 24px;
+    background: rgba(255, 255, 255, .94);
+}
+
+.phone-input,
+.button,
+.status-pill {
+    border-radius: 12px;
+}
+
+.phone-input {
+    height: 48px;
+    background: #fbfdff;
+}
+
+.phone-input:focus {
+    border-color: var(--saffron);
+    box-shadow: 0 0 0 4px rgba(242, 140, 40, .14);
+}
+
+.button {
+    height: 48px;
+    box-shadow: 0 6px 14px rgba(18, 53, 91, .12);
+}
+
+.button-primary {
+    background: linear-gradient(135deg, #1a4a7c, #12355b);
+}
+
+.button-primary:hover:not(:disabled) {
+    background: linear-gradient(135deg, #245d96, #17436f);
+}
+
+.button-danger {
+    border-radius: 12px;
+}
+
+.call-meta {
+    overflow: hidden;
+    background: rgba(255, 255, 255, .9);
+}
+
+.meta-item {
+    padding: 18px 20px;
+}
+
+.panel {
+    overflow: hidden;
+}
+
+.panel-header {
+    min-height: 76px;
+    padding: 0 24px;
+    background: linear-gradient(180deg, #ffffff, #fbfdff);
+}
+
+.panel-title {
+    font-size: 17px;
+    font-weight: 700;
+}
+
+.live-indicator {
+    padding: 7px 11px;
+    border-radius: 999px;
+    background: var(--green-light);
+}
+
+.transcript-panel,
+.profile-panel {
+    height: calc(100vh - 322px);
+    min-height: 560px;
+}
+
+#transcriptPanel {
+    padding: 28px 30px 42px;
+}
+
+.transcript-line {
+    padding: 16px 0 19px;
+}
+
+.profile-body {
+    padding: 22px;
+}
+
+.profile-item {
+    border-radius: 14px;
+    border-color: #e3ebf4;
+    background: #fbfdff;
+}
+
+.profile-item.flash {
+    animation: profileFlash .8s ease;
+}
+
+@media (max-width: 760px) {
+    .header {
+        height: 76px;
+    }
+
+    .call-bar,
+    .call-meta,
+    .panel {
+        border-radius: 16px;
+    }
 }
 
 

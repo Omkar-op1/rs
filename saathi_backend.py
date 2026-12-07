@@ -898,14 +898,14 @@ async def finish_session(
 async def lifespan(app: FastAPI):
     uri = os.getenv(
         "MONGODB_URI",
-        "mongodb+srv://sih2026:sihwinner@cluster0.vwmxz30.mongodb.net/rozgarsarthi?retryWrites=true&w=majority",
+        "mongodb+srv://sih2026:sihwinner@cluster0.vwmxz30.mongodb.net/rozgarsarthi_2?retryWrites=true&w=majority",
     )
     if uri:
         client = AsyncIOMotorClient(uri, serverSelectionTimeoutMS=5000)
         try:
             await client.admin.command("ping")
             store = MongoStore(
-                client, os.getenv("MONGODB_DATABASE", "rozgarsarthi")
+                client, os.getenv("MONGODB_DATABASE", "rozgarsarthi_2")
             )
             await store.initialize()
             app.state.mongo_client = client
@@ -1095,7 +1095,8 @@ async def kiosk_voice(websocket: WebSocket) -> None:
                 while not finished.is_set():
                     message = await websocket.receive()
                     if message.get("type") == "websocket.disconnect":
-                        outcome["reason"] = "lost"
+                        if not session.should_end:
+                            outcome["reason"] = "lost"
                         finished.set()
                         return
                     audio = message.get("bytes")
@@ -1135,7 +1136,8 @@ async def kiosk_voice(websocket: WebSocket) -> None:
             except asyncio.CancelledError:
                 raise
             except (WebSocketDisconnect, RuntimeError):
-                outcome["reason"] = "lost"
+                if not session.should_end:
+                    outcome["reason"] = "lost"
                 finished.set()
             except Exception:
                 logger.exception("Kiosk audio input failed for session %s", session.session_id)
@@ -1220,7 +1222,8 @@ async def kiosk_voice(websocket: WebSocket) -> None:
                             if getattr(content, "turn_complete", False):
                                 await send_event({"type": "turn_complete"})
                                 if session.should_end:
-                                    outcome["reason"] = "completed"
+                                    if outcome["reason"] == "lost":
+                                        outcome["reason"] = "completed"
                                     finished.set()
                                     return
                     if not got_response:
@@ -1305,7 +1308,10 @@ async def kiosk_voice(websocket: WebSocket) -> None:
 
         if session is not None and store is not None:
             session.websocket = None
+            ending_normally = session.should_end
             session.should_end = True
+            if ending_normally and outcome["reason"] == "lost":
+                outcome["reason"] = "completed"
             session.end_reason = session.end_reason or outcome["reason"]
             session.ended_at = session.ended_at or utc_now()
             if outcome["reason"] == "error":

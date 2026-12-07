@@ -1083,7 +1083,8 @@ function onWsMessage(ev) {
             drainThenFinish(msg.reason || "completed"); break;
         case "error":
             toast(msg.message || t("err_conn"));
-            if (!session.ready) failStart(); else finishSession("lost");
+            if (!session.ready) failStart();
+            else if (!session.ending) finishSession("lost");
             break;
     }
 }
