@@ -1751,6 +1751,126 @@ body {
     padding-top: 30px;
 }
 
+[hidden] {
+    display: none !important;
+}
+
+.header-key-field {
+    gap: 4px;
+}
+
+.header-key-field label {
+    color: var(--muted);
+    font-size: 11px;
+    font-weight: 650;
+}
+
+.header-key-field .config-input {
+    width: 220px;
+    height: 38px;
+}
+
+.config-intro {
+    margin-bottom: 20px;
+    color: var(--muted);
+    line-height: 1.6;
+}
+
+.config-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+    gap: 18px;
+}
+
+.config-card {
+    padding: 22px;
+    border: 1px solid rgba(201, 213, 226, .9);
+    border-radius: 20px;
+    background: rgba(255, 255, 255, .94);
+    box-shadow: 0 12px 34px rgba(18, 53, 91, .08);
+}
+
+.config-card h2 {
+    margin: 0 0 6px;
+    color: var(--text-dark);
+    font-size: 17px;
+}
+
+.config-card p {
+    margin: 0 0 18px;
+    color: var(--muted);
+    font-size: 13px;
+    line-height: 1.5;
+}
+
+.config-field {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    margin-top: 15px;
+}
+
+.config-field label {
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 650;
+}
+
+.config-input {
+    width: 100%;
+    min-width: 0;
+    height: 44px;
+    padding: 0 13px;
+    border: 1px solid var(--border-dark);
+    border-radius: 10px;
+    background: #fbfdff;
+    color: var(--text);
+    font: inherit;
+}
+
+.config-input:focus {
+    outline: none;
+    border-color: var(--saffron);
+    box-shadow: 0 0 0 4px rgba(242, 140, 40, .14);
+}
+
+.config-field small {
+    color: var(--muted-light);
+    font-size: 11px;
+}
+
+.config-status {
+    margin-top: 16px;
+    padding: 12px 14px;
+    border-radius: 10px;
+    background: var(--navy-light);
+    color: var(--navy-dark);
+    font-size: 13px;
+    line-height: 1.5;
+}
+
+.config-status.error {
+    background: var(--red-light);
+    color: var(--red);
+}
+
+.config-actions {
+    display: flex;
+    align-items: center;
+    gap: 15px;
+    margin-top: 20px;
+}
+
+.config-feedback {
+    margin: 0;
+    color: var(--muted);
+    font-size: 13px;
+}
+
+.config-feedback.error {
+    color: var(--red);
+}
+
 .breadcrumb {
     color: var(--muted);
 }
@@ -1864,6 +1984,14 @@ body {
         height: 76px;
     }
 
+    .header-key-field .config-input {
+        width: 150px;
+    }
+
+    .config-grid {
+        grid-template-columns: 1fr;
+    }
+
     .call-bar,
     .call-meta,
     .panel {
@@ -1940,7 +2068,8 @@ body {
 
             <a
                 class="nav-item active"
-                href="#"
+                id="callNav"
+                href="/operator"
             >
 
                 <span class="nav-icon">
@@ -2036,22 +2165,6 @@ body {
 
 
 
-            <a
-                class="nav-item"
-                href="#"
-            >
-
-                <span class="nav-icon">
-                    ⚙
-                </span>
-
-                <span class="nav-label">
-                    Settings
-                </span>
-
-            </a>
-
-
         </div>
 
 
@@ -2104,11 +2217,9 @@ body {
 
             <div class="header-title">
 
-                <h1>
-                    Call Operations
-                </h1>
+                <h1 id="pageTitle">Call Operations</h1>
 
-                <span>
+                <span id="pageSubtitle">
                     PM-AJAY Livelihood Mapping &amp;
                     Beneficiary Assistance
                 </span>
@@ -2119,6 +2230,16 @@ body {
 
             <div class="header-right">
 
+                <div class="field header-key-field">
+                    <label for="operatorKeyInput">Operator API Key</label>
+                    <input
+                        id="operatorKeyInput"
+                        class="config-input"
+                        type="password"
+                        placeholder="Enter operator key"
+                        autocomplete="current-password"
+                    >
+                </div>
 
                 <div class="system-status">
 
@@ -2140,7 +2261,7 @@ body {
              PAGE CONTENT
              ================================================= -->
 
-        <section class="content">
+        <section class="content" id="callPage">
 
 
             <!-- BREADCRUMB -->
@@ -2193,24 +2314,6 @@ body {
 
 
                     </div>
-
-                    <div class="field">
-
-                        <label for="operatorKeyInput">
-                            Operator API Key
-                        </label>
-
-                        <input
-                            id="operatorKeyInput"
-                            class="phone-input"
-                            type="password"
-                            placeholder="Enter operator key"
-                            autocomplete="current-password"
-                        >
-
-                    </div>
-
-
 
                     <button
                         id="startBtn"
@@ -2504,6 +2607,99 @@ body {
 
         </section>
 
+        <section class="content" id="configurationPage" hidden>
+            <div class="breadcrumb">
+                Home &nbsp;/&nbsp; Administration &nbsp;/&nbsp;
+                <strong>Configurations</strong>
+            </div>
+
+            <p class="config-intro">
+                Update the credentials used by this service. Values are sent directly to Render and
+                are never displayed back here or saved in this app. Leave a field blank to keep its
+                current value. Render starts a deployment after you save.
+            </p>
+
+            <form id="configurationForm">
+                <div class="config-grid">
+                    <section class="config-card">
+                        <h2>Gemini</h2>
+                        <p>Google Gemini Live API credentials.</p>
+                        <label class="config-field" for="geminiApiKey">
+                            <span>Gemini API key</span>
+                            <input class="config-input" id="geminiApiKey" name="gemini_api_key"
+                                type="password" autocomplete="new-password">
+                            <small id="statusGemini"></small>
+                        </label>
+                    </section>
+
+                    <section class="config-card">
+                        <h2>MongoDB</h2>
+                        <p>The connection string and optional database name for session storage.</p>
+                        <label class="config-field" for="mongodbUri">
+                            <span>MongoDB URI</span>
+                            <input class="config-input" id="mongodbUri" name="mongodb_uri"
+                                type="password" autocomplete="new-password"
+                                placeholder="mongodb+srv://…">
+                            <small id="statusMongo"></small>
+                        </label>
+                        <label class="config-field" for="mongodbDatabase">
+                            <span>Database name</span>
+                            <input class="config-input" id="mongodbDatabase" name="mongodb_database"
+                                type="text" autocomplete="off">
+                        </label>
+                    </section>
+
+                    <section class="config-card">
+                        <h2>Exotel</h2>
+                        <p>Phone call credentials and the public media stream endpoint.</p>
+                        <label class="config-field" for="exotelAccountSid">
+                            <span>Account SID</span>
+                            <input class="config-input" id="exotelAccountSid" name="exotel_account_sid"
+                                type="password" autocomplete="new-password">
+                            <small id="statusExotel"></small>
+                        </label>
+                        <label class="config-field" for="exotelApiKey">
+                            <span>API key</span>
+                            <input class="config-input" id="exotelApiKey" name="exotel_api_key"
+                                type="password" autocomplete="new-password">
+                        </label>
+                        <label class="config-field" for="exotelApiToken">
+                            <span>API token</span>
+                            <input class="config-input" id="exotelApiToken" name="exotel_api_token"
+                                type="password" autocomplete="new-password">
+                        </label>
+                        <label class="config-field" for="exotelCallerId">
+                            <span>Caller ID</span>
+                            <input class="config-input" id="exotelCallerId" name="exotel_caller_id"
+                                type="text" autocomplete="off" placeholder="+91XXXXXXXXXX">
+                        </label>
+                        <label class="config-field" for="exotelStreamUrl">
+                            <span>Media stream URL</span>
+                            <input class="config-input" id="exotelStreamUrl" name="exotel_stream_url"
+                                type="url" autocomplete="off"
+                                placeholder="wss://your-service.onrender.com/exotel/media">
+                        </label>
+                        <label class="config-field" for="exotelApiBase">
+                            <span>API base URL (optional)</span>
+                            <input class="config-input" id="exotelApiBase" name="exotel_api_base"
+                                type="url" autocomplete="off" placeholder="https://api.exotel.com">
+                        </label>
+                    </section>
+                </div>
+
+                <div class="config-actions">
+                    <button class="button button-primary" id="saveConfigurationButton" type="submit">
+                        Save and deploy
+                    </button>
+                    <p class="config-feedback" id="configurationFeedback" role="status" aria-live="polite"></p>
+                </div>
+            </form>
+
+            <div class="config-status" id="renderApiStatus">
+                Enter the operator API key above to check Render configuration access.
+            </div>
+        </section>
+
 
     </main>
 
@@ -2526,7 +2722,7 @@ function operatorHeaders(extra = {}) {
     const key = $("operatorKeyInput").value.trim();
 
     if (!key)
-        throw new Error("Enter the operator API key before using call controls.");
+        throw new Error("Enter the operator API key in the page header.");
 
     return {
         ...extra,
@@ -2534,6 +2730,116 @@ function operatorHeaders(extra = {}) {
     };
 
 }
+
+const CONFIGURATION_STATUS_FIELDS = {
+    gemini_api_key: "statusGemini",
+    mongodb_uri: "statusMongo",
+    exotel_account_sid: null,
+    exotel_api_key: null,
+    exotel_api_token: null,
+    exotel_caller_id: null,
+    exotel_stream_url: null
+};
+
+async function loadConfigurationStatus() {
+    const status = $("renderApiStatus");
+
+    try {
+        const response = await fetch(
+            "/api/operator/configuration",
+            { headers: operatorHeaders() }
+        );
+        const data = await response.json();
+        if (!response.ok)
+            throw new Error(data.detail || "Could not read configuration status.");
+
+        for (const [field, elementId] of Object.entries(CONFIGURATION_STATUS_FIELDS)) {
+            if (elementId) {
+                $(elementId).textContent = data.configured[field]
+                    ? "Currently configured. Enter a new value to replace it."
+                    : "Not configured.";
+            }
+        }
+
+        const exotelFields = [
+            "exotel_account_sid",
+            "exotel_api_key",
+            "exotel_api_token",
+            "exotel_caller_id",
+            "exotel_stream_url"
+        ];
+        $("statusExotel").textContent = exotelFields.every((field) => data.configured[field])
+            ? "Required Exotel settings are configured."
+            : "Some required Exotel settings are not configured.";
+        status.textContent = data.render_api_ready
+            ? "Render API is connected. Saving updates service variables and starts a deployment."
+            : "Render API is not configured. Set RENDER_API_KEY and RENDER_SERVICE_ID on this Render service to enable updates.";
+        status.classList.toggle("error", !data.render_api_ready);
+    } catch (error) {
+        status.textContent = error.message;
+        status.classList.add("error");
+    }
+}
+
+async function saveConfiguration(event) {
+    event.preventDefault();
+    const feedback = $("configurationFeedback");
+    const button = $("saveConfigurationButton");
+    const body = {};
+
+    for (const [name, value] of new FormData($("configurationForm"))) {
+        if (String(value).trim())
+            body[name] = String(value).trim();
+    }
+
+    if (Object.keys(body).length === 0) {
+        feedback.textContent = "Enter at least one value to update.";
+        feedback.classList.add("error");
+        return;
+    }
+
+    button.disabled = true;
+    feedback.classList.remove("error");
+    feedback.textContent = "Updating Render settings and starting deployment…";
+
+    try {
+        const response = await fetch("/api/operator/configuration", {
+            method: "POST",
+            headers: operatorHeaders({ "Content-Type": "application/json" }),
+            body: JSON.stringify(body)
+        });
+        const data = await response.json();
+        if (!response.ok)
+            throw new Error(data.detail || "Could not update Render configuration.");
+
+        $("configurationForm").reset();
+        feedback.textContent =
+            `Deployment started. Updated: ${data.updated_keys.join(", ")}. ` +
+            "Settings take effect when the deployment completes.";
+        await loadConfigurationStatus();
+    } catch (error) {
+        feedback.textContent = error.message;
+        feedback.classList.add("error");
+    } finally {
+        button.disabled = false;
+    }
+}
+
+$("configurationForm").addEventListener("submit", saveConfiguration);
+
+if (window.location.pathname === "/operator/configurations") {
+    $("callPage").hidden = true;
+    $("configurationPage").hidden = false;
+    $("callNav").classList.remove("active");
+    $("pageTitle").textContent = "Configurations";
+    $("pageSubtitle").textContent = "Manage service credentials through Render";
+    loadConfigurationStatus();
+}
+
+$("operatorKeyInput").addEventListener("change", () => {
+    if (!$("configurationPage").hidden)
+        loadConfigurationStatus();
+});
 
 
 let callId = null;

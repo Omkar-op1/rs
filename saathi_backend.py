@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
@@ -823,6 +823,18 @@ class CallRequest(BaseModel):
     prior_context: dict[str, Any] = Field(default_factory=dict)
 
 
+class OperatorConfigurationRequest(BaseModel):
+    gemini_api_key: str | None = Field(default=None, max_length=512)
+    mongodb_uri: str | None = Field(default=None, max_length=2048)
+    mongodb_database: str | None = Field(default=None, max_length=128)
+    exotel_account_sid: str | None = Field(default=None, max_length=256)
+    exotel_api_key: str | None = Field(default=None, max_length=512)
+    exotel_api_token: str | None = Field(default=None, max_length=512)
+    exotel_caller_id: str | None = Field(default=None, max_length=64)
+    exotel_stream_url: str | None = Field(default=None, max_length=2048)
+    exotel_api_base: str | None = Field(default=None, max_length=512)
+
+
 def configured_store(request: Request | FastAPI) -> MongoStore:
     app_instance = request.app if isinstance(request, Request) else request
     store = getattr(app_instance.state, "store", None)
@@ -896,10 +908,7 @@ async def finish_session(
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    uri = os.getenv(
-        "MONGODB_URI",
-        "mongodb+srv://sih2026:sihwinner@cluster0.vwmxz30.mongodb.net/rozgarsarthi_2?retryWrites=true&w=majority",
-    )
+    uri = os.getenv("MONGODB_URI")
     if uri:
         client = AsyncIOMotorClient(uri, serverSelectionTimeoutMS=5000)
         try:
@@ -951,6 +960,164 @@ async def health(request: Request) -> dict[str, Any]:
     }
 
 
+@app.get("/api/operator/configuration")
+async def operator_configuration(request: Request) -> dict[str, Any]:
+    ensure_operator(request)
+    configured = {
+        "gemini_api_key": bool(os.getenv("GEMINI_API_KEY")),
+        "mongodb_uri": bool(os.getenv("MONGODB_URI")),
+        "mongodb_database": bool(os.getenv("MONGODB_DATABASE")),
+        "exotel_account_sid": bool(os.getenv("EXOTEL_ACCOUNT_SID")),
+        "exotel_api_key": bool(os.getenv("EXOTEL_API_KEY")),
+        "exotel_api_token": bool(os.getenv("EXOTEL_API_TOKEN")),
+        "exotel_caller_id": bool(os.getenv("EXOTEL_CALLER_ID")),
+        "exotel_stream_url": bool(os.getenv("EXOTEL_STREAM_URL")),
+        "exotel_api_base": bool(os.getenv("EXOTEL_API_BASE")),
+    }
+    return {
+        "configured": configured,
+        "render_api_ready": bool(
+            os.getenv("RENDER_API_KEY") and os.getenv("RENDER_SERVICE_ID")
+        ),
+    }
+
+
+@app.post("/api/operator/configuration")
+async def update_operator_configuration(
+    payload: OperatorConfigurationRequest, request: Request
+) -> dict[str, Any]:
+    ensure_operator(request)
+    render_api_key = os.getenv("RENDER_API_KEY")
+    service_id = os.getenv("RENDER_SERVICE_ID")
+    if not render_api_key or not service_id:
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "Render configuration is unavailable. Set RENDER_API_KEY and "
+                "RENDER_SERVICE_ID on this service."
+            ),
+        )
+
+    fields = {
+        "gemini_api_key": "GEMINI_API_KEY",
+        "mongodb_uri": "MONGODB_URI",
+        "mongodb_database": "MONGODB_DATABASE",
+        "exotel_account_sid": "EXOTEL_ACCOUNT_SID",
+        "exotel_api_key": "EXOTEL_API_KEY",
+        "exotel_api_token": "EXOTEL_API_TOKEN",
+        "exotel_caller_id": "EXOTEL_CALLER_ID",
+        "exotel_stream_url": "EXOTEL_STREAM_URL",
+        "exotel_api_base": "EXOTEL_API_BASE",
+    }
+    updates = {
+        env_name: value.strip()
+        for field_name, env_name in fields.items()
+        if (value := getattr(payload, field_name)) is not None
+        and value.strip()
+    }
+    if not updates:
+        raise HTTPException(
+            status_code=422, detail="Enter at least one configuration value."
+        )
+    if any(
+        any(ord(character) < 32 or ord(character) == 127 for character in value)
+        for value in updates.values()
+    ):
+        raise HTTPException(
+            status_code=422, detail="Configuration values cannot contain control characters."
+        )
+    if "MONGODB_URI" in updates:
+        try:
+            mongo_uri = urlsplit(updates["MONGODB_URI"])
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=422, detail="MongoDB URI is invalid."
+            ) from exc
+        if mongo_uri.scheme not in {"mongodb", "mongodb+srv"} or not mongo_uri.hostname:
+            raise HTTPException(
+                status_code=422,
+                detail="MongoDB URI must include a host and start with mongodb:// or mongodb+srv://.",
+            )
+    for env_name, scheme in (
+        ("EXOTEL_STREAM_URL", "wss"),
+        ("EXOTEL_API_BASE", "https"),
+    ):
+        if env_name in updates:
+            try:
+                parsed_url = urlsplit(updates[env_name])
+            except ValueError as exc:
+                raise HTTPException(
+                    status_code=422, detail=f"{env_name} is invalid."
+                ) from exc
+            if parsed_url.scheme != scheme or not parsed_url.hostname:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"{env_name} must be a valid {scheme} URL.",
+                )
+
+    service_path = quote(service_id, safe="")
+    headers = {"Authorization": f"Bearer {render_api_key}"}
+    updated_keys: list[str] = []
+    async with httpx.AsyncClient(timeout=30) as client:
+        for env_name, value in updates.items():
+            try:
+                response = await client.put(
+                    "https://api.render.com/v1/services/"
+                    f"{service_path}/env-vars/{quote(env_name, safe='')}",
+                    headers=headers,
+                    json={"value": value},
+                )
+                response.raise_for_status()
+            except httpx.HTTPError as exc:
+                status_code = (
+                    exc.response.status_code
+                    if isinstance(exc, httpx.HTTPStatusError)
+                    else "network error"
+                )
+                logger.error(
+                    "Render rejected environment update for %s (%s).",
+                    env_name,
+                    status_code,
+                )
+                accepted = ", ".join(updated_keys) if updated_keys else "none"
+                raise HTTPException(
+                    status_code=502,
+                    detail=(
+                        f"Render did not accept {env_name} (HTTP {status_code}). "
+                        f"Accepted updates: {accepted}. No deployment was started."
+                    ),
+                ) from exc
+            updated_keys.append(env_name)
+
+        try:
+            response = await client.post(
+                f"https://api.render.com/v1/services/{service_path}/deploys",
+                headers=headers,
+                json={},
+            )
+            response.raise_for_status()
+        except httpx.HTTPError as exc:
+            status_code = (
+                exc.response.status_code
+                if isinstance(exc, httpx.HTTPStatusError)
+                else "network error"
+            )
+            logger.error(
+                "Render accepted configuration updates but deploy start failed (%s).",
+                status_code,
+            )
+            raise HTTPException(
+                status_code=502,
+                detail=(
+                    f"Render accepted updates for {', '.join(updated_keys)}, "
+                    f"but could not start a deployment (HTTP {status_code}). "
+                    "Start a deployment in Render to apply them."
+                ),
+            ) from exc
+
+    return {"status": "deploy_started", "updated_keys": updated_keys}
+
+
 @app.get("/")
 async def operator_page() -> FileResponse:
     return FileResponse(WEB_DIR / "operator.html")
@@ -958,6 +1125,11 @@ async def operator_page() -> FileResponse:
 
 @app.get("/operator")
 async def operator_page_alias() -> FileResponse:
+    return FileResponse(WEB_DIR / "operator.html")
+
+
+@app.get("/operator/configurations")
+async def operator_configurations_page() -> FileResponse:
     return FileResponse(WEB_DIR / "operator.html")
 
 

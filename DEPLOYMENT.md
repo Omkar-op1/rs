@@ -14,8 +14,10 @@ Set these environment variables in Render:
 | --- | --- | --- |
 | `GEMINI_API_KEY` | Yes | Google Gemini Live API |
 | `MONGODB_URI` | Yes | MongoDB connection string |
-| `MONGODB_DATABASE` | No | Database name; defaults to `pmajay_saathi` |
+| `MONGODB_DATABASE` | No | Database name; defaults to `rozgarsarthi_2` |
 | `OPERATOR_API_KEY` | Yes for operator call controls | Secret sent as the `X-Operator-Key` header |
+| `RENDER_API_KEY` | Yes for the operator configuration page | Render API key with permission to update this service's environment variables and start deploys |
+| `RENDER_SERVICE_ID` | Yes for the operator configuration page | ID of this Render Web Service |
 | `EXOTEL_ACCOUNT_SID` | For phone calls | Exotel account |
 | `EXOTEL_API_KEY` | For phone calls | Exotel API key |
 | `EXOTEL_API_TOKEN` | For phone calls | Exotel API token |
@@ -23,6 +25,21 @@ Set these environment variables in Render:
 | `EXOTEL_STREAM_URL` | For phone calls | Public `wss://<render-host>/exotel/media` URL; the backend adds the session ID |
 | `EXOTEL_API_BASE` | No | Exotel API base URL; defaults to `https://api.exotel.com` |
 | `ALLOWED_ORIGINS` | No | Comma-separated browser origins; defaults to `*` |
+
+The configuration page is intentionally omitted from the operator navigation;
+open `/operator/configurations` directly to access it. It can update Gemini,
+MongoDB, and Exotel values on the Render service. It requires `RENDER_API_KEY` and
+`RENDER_SERVICE_ID` to be set manually in Render first; these bootstrap
+credentials cannot be configured from the page. The Render API key is only
+used by the backend and should have the minimum service environment-variable
+write and deploy permissions. The existing operator API key is still required
+for dashboard access.
+
+The page updates environment variables set directly on this service (not
+variables inherited from a linked environment group), then explicitly starts a
+deployment. Values are sent to Render and are not written to a local file or
+MongoDB, and the page never reads them back. Leave a field blank to keep that
+variable unchanged. Changes take effect after the deployment completes.
 
 The web and kiosk clients can start a session with
 `POST /api/assistant/sessions` or `POST /api/kiosk/start`, respectively. Pass
